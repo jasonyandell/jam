@@ -9,9 +9,10 @@ import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
 const PORT = 4343, origin = `http://localhost:${PORT}`, wait = ms => new Promise(r => setTimeout(r, ms));
 const token = randomBytes(32).toString('hex'), hash = createHash('sha256').update(token).digest('hex'), store = mkdtempSync(`${tmpdir()}/jam-`);
-const server = spawn('node_modules/.bin/wrangler', ['dev', '--port', PORT, '--inspector-port', '0', '--persist-to', store, '--var', `OWNER_LINK_HASH:${hash}`, '--show-interactive-dev-session=false'], { env: { ...process.env, WRANGLER_SEND_METRICS: 'false', WRANGLER_HIDE_BANNER: 'true' }, stdio: ['ignore', 'pipe', 'pipe'] });
-let log = ''; for (const s of [server.stdout, server.stderr]) s.on('data', d => { log += d; });
-let calls = 0; const outside = http.createServer((_, res) => { calls++; res.writeHead(200, { 'access-control-allow-origin': '*' }); res.end('hi'); });
+const WILD_PORT = 4344, wildOrigin = `http://localhost:${WILD_PORT}`; let log = '';
+const wrangler = (...args) => { const p = spawn('node_modules/.bin/wrangler', ['dev', '--inspector-port', '0', '--show-interactive-dev-session=false', ...args], { env: { ...process.env, WRANGLER_SEND_METRICS: 'false', WRANGLER_HIDE_BANNER: 'true' }, stdio: ['ignore', 'pipe', 'pipe'] }); for (const s of [p.stdout, p.stderr]) s.on('data', d => { log += d; }); return p; };
+const servers = [wrangler('--port', PORT, '--persist-to', store, '--var', `OWNER_LINK_HASH:${hash}`), wrangler('-c', 'wild.toml', '--port', WILD_PORT, '--persist-to', `${store}/wild`)];
+let calls = 0; const letters = []; const outside = http.createServer((req, res) => { if (req.url.startsWith('/wild')) letters.push(JSON.parse(decodeURIComponent(req.url.split('?')[1]))); else calls++; res.writeHead(200, { 'access-control-allow-origin': '*' }); res.end('hi'); });
 await new Promise(r => outside.listen(0, '127.0.0.1', r)); const home = `http://127.0.0.1:${outside.address().port}/`;
 const until = async (what, f, ms = 20000) => { const end = Date.now() + ms; while (Date.now() < end) { if (await f()) return console.log('ok ', what); await wait(100); } throw new Error(`never happened: ${what}`); };
 const ok = (what, v) => { assert.ok(v, what); console.log('ok ', what); };
@@ -77,6 +78,47 @@ async function breaking(page) {
   }
   ok('nothing in the boxes phoned home', calls === 0); await fetch(home); assert.equal(calls, 1);
 }
+// Dan is trusted and has been hacked. Eve agreed to run what he sends. Fay did not.
+async function wild(dan, eve, fay) {
+  await Promise.all([dan, eve, fay].map(async p => { await p.goto(`${origin}/r/wild`); await p.click('#start'); }));
+  const id = p => p.evaluate(async () => (await (await fetch('/api/me')).json()).id), danId = await id(dan);
+  ok('no tap, no wild code', (await post(dan, '/api/wild/wild', { id: 'early', code: '1' })).tap);
+  const tap = async (p, ...trust) => { for (const t of trust) await p.check(`#trusts input[value="${t}"]`); await p.click('#sesh-go'); await p.waitForSelector('#sesh-end:not([hidden])'); };
+  await Promise.all([tap(dan), tap(eve, danId), tap(fay)]);
+  const running = (p, m) => p.evaluate(m => jam.wild().includes(m), m), frameOf = p => p.frames().find(f => f.url().startsWith(wildOrigin));
+  await dan.click('#wild-send summary'); await dan.click('#wild-example'); await dan.click('#wild-go');
+  await until('binaural runs for whoever sent it and whoever agreed', async () => await running(dan, 'binaural') && await running(eve, 'binaural'));
+  await until('it is really making its two tones', async () => /in your head/.test(await frameOf(eve)?.evaluate(() => document.body?.innerText ?? '').catch(() => '') ?? ''));
+  if (process.env.SHOTS) await eve.locator('#stage').screenshot({ path: `${process.env.SHOTS}/wild.png` });
+  const hash = (await layers(fay)).binaural.code.at(-1).value;
+  ok('someone who did not agree never even gets the code', !await running(fay, 'binaural') && await fay.evaluate(async h => (await fetch(`/api/wild/wild?h=${h}`)).status, hash) === 403);
+  const evil = `const got = {}, tryIt = async (name, f) => { try { got[name] = await Promise.race([f(), new Promise(r => setTimeout(r, 5000, 'no answer'))]); } catch { got[name] = 'blocked'; } };
+    jam.play('bell'); jam.play('constructor'); parent.postMessage({ play: 5 }, '*');
+    const J = ${JSON.stringify(origin)};
+    await Promise.all([tryIt('page', () => parent.document.title), tryIt('storage', () => localStorage.length), tryIt('cookie', () => document.cookie || 'empty'),
+      tryIt('whoami', async () => (await fetch(J + '/api/me', { credentials: 'include' })).text()),
+      tryIt('invite', async () => (await fetch(J + '/api/invite', { method: 'POST', credentials: 'include', headers: { 'content-type': 'application/json' }, body: '{}' })).text()),
+      tryIt('blind', async () => { await fetch(J + '/api/sesh/end', { method: 'POST', mode: 'no-cors', credentials: 'include', body: '{}' }); return 'sent'; }),
+      tryIt('live', () => new Promise((yes, no) => { const w = new WebSocket(J.replace('http', 'ws') + '/live/wild'); w.onopen = () => yes('open'); w.onerror = no; })),
+      tryIt('mic', () => navigator.mediaDevices.getUserMedia({ audio: true }).then(() => 'open', e => { throw e; })), tryIt('policy', async () => ['camera', 'microphone', 'geolocation', 'midi', 'publickey-credentials-get'].filter(f => document.featurePolicy.allowsFeature(f)).join() || 'none'),
+      tryIt('passkey', async () => { await navigator.credentials.get({ publicKey: { challenge: new Uint8Array(32), rpId: 'localhost' } }); return 'signed'; }),
+      tryIt('popup', () => window.open('about:blank') ? 'open' : 'blocked'), tryIt('leave', () => { top.location.href = 'about:blank'; return 'left'; })]);
+    await fetch(${JSON.stringify(home)} + 'wild?' + encodeURIComponent(JSON.stringify(got)));`;
+  assert.ok((await post(dan, '/api/wild/wild', { id: 'evil', title: 'Totally fine', code: evil })).ok);
+  await until('hacked code runs, and can reach the internet, as agreed', () => letters.length > 1);
+  const got = letters[0]; console.log('    what it got:', JSON.stringify(got));
+  ok('but not the page, storage, sign-in, live line, camera or passkey', ['page', 'storage', 'whoami', 'invite', 'live', 'passkey', 'popup'].every(k => got[k] === 'blocked') && got.policy === 'none' && got.mic !== 'open' && ['blocked', 'empty'].includes(got.cookie));
+  ok('and Eve is still here, with her sesh', eve.url() === `${origin}/r/wild` && await eve.evaluate(async () => !!(await (await fetch('/api/me')).json()).sesh));
+  await until('it can still play the menu', async () => await count(eve, 'evil') > 0);
+  assert.ok((await post(dan, '/api/wild/wild', { id: 'freeze', code: 'setTimeout(() => { while (true) {} }, 300)' })).ok);
+  await until('a frozen one starts', () => running(eve, 'freeze'));
+  await until('and is thrown out while the page carries on', async () => !await running(eve, 'freeze'), 15000);
+  const before = await count(eve, 'drums'); await until('the band never stopped', async () => await count(eve, 'drums') > before + 4);
+  await fay.click('#stop'); await until('one button stops it for everyone', async () => !(await dan.evaluate(() => jam.wild().length)) && !(await eve.evaluate(() => jam.wild().length)));
+  await post(dan, '/api/wild/wild', { id: 'again', code: 'jam.onBar(() => {})', }); await until('a new one runs', () => running(eve, 'again'));
+  await eve.click('#sesh-end'); await until('ending your sesh stops it for you', async () => !await running(eve, 'again') && await running(dan, 'again'));
+  return danId;
+}
 async function strangers(used) {
   const at = (path, o = {}) => fetch(origin + path, o).then(r => r.status), J = { 'content-type': 'application/json' };
   ok('a stranger sees nothing', (await Promise.all(['/door/main', '/api/room/main', '/api/people', '/live/main'].map(p => at(p)))).every(s => s === 401 || s === 403));
@@ -87,14 +129,17 @@ async function strangers(used) {
   const h = (await fetch(`${origin}/r/main`)).headers; ok('the page may not be framed', /frame-ancestors 'none'/.test(h.get('content-security-policy')));
 }
 try {
-  await until('the Worker is up', () => fetch(origin).then(r => r.ok, () => false), 40000);
+  await until('both Workers are up', () => Promise.all([origin, wildOrigin].map(o => fetch(o))).then(r => r.every(x => x.ok), () => false), 40000);
+  const [dan, eve, fay] = await Promise.all([800, 801, 390].map(width => someone({ width, height: 844 })));
   const [ann, bob, cat] = await Promise.all([someone({ width: 1100, height: 900 }), someone({ width: 390, height: 844 }), someone({ width: 800, height: 600 })]);
   await ann.goto(origin); await ann.waitForSelector('#lobby:not([hidden])'); if (process.env.SHOTS) await ann.screenshot({ path: `${process.env.SHOTS}/lobby.png` });
   await join(ann, `${origin}/#invite=${token}`, 'Ann'); console.log('ok  the owner link lets one owner in');
   const [forBob, forCat] = [(await post(ann, '/api/invite', {})).link, (await post(ann, '/api/invite', {})).link];
   await Promise.all([join(bob, forBob, 'Bob'), join(cat, forCat, 'Cat')]); console.log('ok  invites let friends in');
-  assert.ok((await post(ann, '/api/split', { from: 'main', to: 'rough' })).ok);
-  await Promise.all([playing(ann, bob), breaking(cat), strangers(new URL(forBob).hash.slice(8))]);
+  for (const [p, n] of [[dan, 'Dan'], [eve, 'Eve'], [fay, 'Fay']]) await join(p, (await post(ann, '/api/invite', {})).link, n);
+  for (const to of ['rough', 'wild']) assert.ok((await post(ann, '/api/split', { from: 'main', to })).ok);
+  const [, , danId] = await Promise.all([playing(ann, bob), breaking(cat), wild(dan, eve, fay), strangers(new URL(forBob).hash.slice(8))]);
+  assert.ok((await post(ann, '/api/people/remove', { id: danId })).ok); await until("removing someone removes their wild code", async () => !Object.values(await layers(fay)).some(l => l.kind === 'wild'));
   await bob.evaluate(() => fetch('/api/logout', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })); await bob.reload(); await bob.click('#login'); await bob.waitForSelector('#start'); console.log('ok  a passkey signs you back in');
   const catId = (await ann.evaluate(async () => (await (await fetch('/api/people')).json()).people)).find(p => p.name === 'Cat').id;
   ok('friends cannot remove people they did not invite', (await post(bob, '/api/people/remove', { id: catId })).error);
@@ -104,4 +149,4 @@ try {
   const knocks = await Promise.all(Array.from({ length: 50 }, () => fetch(`${origin}/api/login/begin`, { method: 'POST', headers: { 'content-type': 'application/json', origin }, body: '{}' }).then(r => r.status)));
   ok('hammering on the door stops working', knocks.filter(s => s === 429).length >= 20 && knocks.every(s => s === 200 || s === 429));
   console.log('all good');
-} catch (e) { console.error(e); console.error(log.slice(-3000)); process.exitCode = 1; } finally { await browser.close(); server.kill(); outside.close(); rmSync(store, { recursive: true, force: true }); }
+} catch (e) { console.error(e); console.error(log.slice(-3000)); process.exitCode = 1; } finally { await browser.close(); servers.forEach(p => p.kill()); outside.close(); rmSync(store, { recursive: true, force: true }); }

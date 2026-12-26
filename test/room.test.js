@@ -42,6 +42,18 @@ test('nonsense is refused', () => {
     assert.ok(reduce(withDrums(), c, T, ann).error);
 });
 test('names come from the lock, not the command', () => assert.equal(go(newRoom(T), { do: 'say', text: 'hi', by: 'Bob' }, T).room.says[0].by, 'Ann'));
+test('wild code comes only from the door, and one button stops it all', () => {
+  const h = 'a'.repeat(64), wild = { do: 'send', id: 'w', kind: 'wild', code: h }, t = T + 9000;
+  for (const who of [ann, annsAi, { ...annsAi, wild: true }]) assert.ok(reduce(withDrums(), wild, t, who).error);
+  const { room } = reduce(withDrums(), wild, t, { ...ann, wild: true });
+  assert.ok(reduce(room, { ...wild, code: 'alert(1)' }, t, { ...ann, wild: true }).error);
+  assert.ok(reduce(room, { ...wild, code: 'b'.repeat(64) }, t, { ...bob, wild: true }).error);
+  assert.ok(reduce(room, { do: 'send', id: 'w', code: 's("bd")' }, t, ann).error);
+  const stopped = go(room, { do: 'stop' }, t).room;
+  for (const bar of [0, 5, Infinity]) assert.equal(valueAt(stopped.layers.w.on, bar), false);
+  assert.equal(valueAt(stopped.layers.drums.on, Infinity), true);
+  assert.ok(reduce(stopped, { do: 'on', id: 'w' }, t, annsAi).error); assert.ok(reduce(stopped, { do: 'on', id: 'w' }, t, bob).room);
+});
 test('an AI plays its own layers and leaves the rest alone', () => {
   const room = withDrums(), ai = c => reduce(room, c, T + 9000, annsAi);
   for (const c of [{ do: 'send', id: 'drums', code: 's("cp")' }, { do: 'drop', id: 'drums' }, { do: 'tempo', bpm: 90 }, { do: 'trouble', id: 'drums', code: 's("bd")' }]) assert.ok(ai(c).error);

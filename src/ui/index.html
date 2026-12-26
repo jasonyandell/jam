@@ -7,6 +7,14 @@
 <main>
   <section id="mine" class="card"><div class="row"><b>Your riff</b><select id="riff-sound" aria-label="Sound"></select><button id="clear">Clear</button></div><div id="grid"></div></section>
   <section id="layers" aria-label="Layers"></section>
+  <section id="stage" aria-label="Wild mods"></section>
+  <section id="sesh" class="card"><div class="row"><b>Sesh</b><button id="stop" hidden>Stop all wild code</button><button id="sesh-end" hidden>End my sesh</button></div>
+    <p id="sesh-words"></p><div id="trusts"></div><button id="sesh-go">Tap in</button>
+    <details id="wild-send" hidden><summary>Send a wild mod</summary>
+      <input id="wild-name" maxlength="40" placeholder="Name, like binaural" aria-label="Name of the mod">
+      <input id="wild-link" placeholder="A file on github.com, or paste code below" aria-label="GitHub link">
+      <textarea id="wild-code" rows="7" spellcheck="false" placeholder="JavaScript, or a whole HTML page" aria-label="Code"></textarea>
+      <div class="row"><button id="wild-example">Fill in the binaural one</button><button id="wild-go">Send it in</button></div></details></section>
   <section id="edit" class="card" hidden><div class="row"><b id="edit-title"></b><button id="edit-close">Close</button></div><textarea id="code" spellcheck="false" aria-label="Code"></textarea><div class="row"><button id="send-code">Send it in</button><button id="drop">Remove layer</button></div></section>
   <section class="card"><div class="row"><b>Bring your AI</b><button id="copy">Get a key for my AI</button></div><textarea id="invite" readonly rows="5" aria-label="What to paste to your AI" hidden></textarea>
     <ol id="says"></ol><form id="say" class="row"><input id="words" maxlength="300" placeholder="Say something" aria-label="Say something"><button>Say</button></form></section>

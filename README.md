@@ -40,6 +40,10 @@ What the band stands on. One path, in one direction:
 
 **A song is a mod that plays other mods:** `arrange([4, mod("drums")], [8, stack(mod("drums"), mod("bass"))])`
 
+**A wild mod is any code at all**: JavaScript or a whole page, pasted in or from a file on GitHub. You tap your passkey to start
+a sesh and pick whose code you will run. It gets `jam` (`jam.bar()`, `jam.onNote`, `jam.play`, `jam.audio`, `jam.out`), and it does
+not have to keep time. `examples/binaural.js` does not. The code is in `src/wild/`, and it runs at a second address.
+
 **A split is a copy of the room** at its own link, still in time with the first.
 
 **The door** (`worker/`) is a Cloudflare Worker. `ring.js` knows who is in and who vouched for them. `room.js` is one jam.
