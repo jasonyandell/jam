@@ -2,11 +2,11 @@
 // Every secret is stored only as its hash, works once or runs out, and there is no other way in.
 import { DurableObject } from 'cloudflare:workers';
 import { generateAuthenticationOptions, generateRegistrationOptions, verifyAuthenticationResponse, verifyRegistrationResponse } from '@simplewebauthn/server';
-import { SECRET, NAME, hash, randomHex } from './lib.js';
+import { Bucket, SECRET, NAME, hash, randomHex } from './lib.js';
 
 const MIN = 60000, HOUR = 60 * MIN, DAY = 24 * HOUR;
 const LIFE = { ceremony: 5 * MIN, invite: 3 * DAY, session: 30 * DAY, key: 12 * HOUR };
-const MOST = { members: 50, invites: 5, keys: 3, rooms: 20, ceremonies: 300, sessions: 8 };
+const MOST = { members: 50, invites: 5, keys: 3, rooms: 20, ceremonies: 1000, sessions: 8 };
 const encode = bytes => btoa(String.fromCharCode(...bytes)).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '');
 const decode = s => Uint8Array.from(atob(s.replaceAll('-', '+').replaceAll('_', '/')), c => c.charCodeAt(0));
 const ALGORITHMS = [-7, -257];
@@ -14,7 +14,7 @@ const STALE = { error: 'That invite has been used or has run out. Ask whoever se
 
 export class Ring extends DurableObject {
   constructor(ctx, env) {
-    super(ctx, env);
+    super(ctx, env); this.knocks = new Map();
     this.sql = ctx.storage.sql;
     this.sql.exec(`
       CREATE TABLE IF NOT EXISTS members(id TEXT PRIMARY KEY, name TEXT NOT NULL, owner INTEGER NOT NULL, invited_by TEXT, joined INTEGER NOT NULL);
@@ -41,9 +41,16 @@ export class Ring extends DurableObject {
     return s && { owner: 0, by: s.by_id, name: s.by_name };
   }
 
+  /** Thirty tries at once from one address, then one every two seconds. There is one ring, so this count is exact. */
+  tooMany(ip) {
+    const from = ip.includes(':') ? ip.split(':').slice(0, 4).join(':') : ip; // one home has many IPv6 addresses
+    let b = this.knocks.get(from);
+    if (!b) { if (this.knocks.size >= 5000) this.knocks.delete(this.knocks.keys().next().value); this.knocks.set(from, b = new Bucket(30, 0.5)); }
+    return !b.take();
+  }
+
   async begin(kind, { invite, name }, rpID) {
     this.tidy();
-    if (this.count('ceremonies') >= MOST.ceremonies) return { error: 'Too many people at the door. Try again in a few minutes.' };
     let options, member = null, called = null, h = null;
     if (kind === 'join') {
       called = typeof name === 'string' ? name.replace(/[^\p{L}\p{N} .'-]/gu, '').trim().slice(0, 24) : '';
@@ -54,6 +61,9 @@ export class Ring extends DurableObject {
       options = await generateRegistrationOptions({ rpName: 'jam', rpID, userID: new TextEncoder().encode(member), userName: called, userDisplayName: called,
         attestationType: 'none', authenticatorSelection: { residentKey: 'required', userVerification: 'required' }, supportedAlgorithmIDs: ALGORITHMS });
     } else options = await generateAuthenticationOptions({ rpID, userVerification: 'required' });
+    // A crowd at the door pushes out the oldest unfinished sign-in of its own kind. It never shuts the door, and people
+    // without an invite can only crowd the sign-in line, not the joining one.
+    this.sql.exec('DELETE FROM ceremonies WHERE kind=? AND hash NOT IN (SELECT hash FROM ceremonies WHERE kind=? ORDER BY expires DESC LIMIT ?)', kind, kind, MOST.ceremonies - 1);
     const token = randomHex(32);
     this.sql.exec('INSERT INTO ceremonies VALUES(?,?,?,?,?,?,?)', await hash(token), kind, options.challenge, member, called, h, Date.now() + LIFE.ceremony);
     return { options, token };
