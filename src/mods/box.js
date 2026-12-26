@@ -2,16 +2,6 @@
 // A mod that hangs is stopped and reported; the others never notice.
 import { menu } from '../sound/menu.js';
 const PATIENCE = 4000;
-const inside = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' blob:; worker-src blob:">
-<script>let url; const all = new Map();
-onmessage = ({ data: d, source }) => { if (source !== parent) return;
-  if (d.src) { url = URL.createObjectURL(new Blob([d.src], { type: 'text/javascript' })); return parent.postMessage({ ready: 1 }, '*'); }
-  if (d.close) { all.get(d.box)?.terminate(); all.delete(d.box); return; }
-  let w = all.get(d.box);
-  if (!w) { w = new Worker(url); w.onmessage = e => parent.postMessage({ ...e.data, box: d.box }, '*'); all.set(d.box, w); }
-  w.postMessage(d); }
-</script>`;
-
 const clean = notes => {
   if (!Array.isArray(notes)) throw new Error('no notes came back');
   return notes.slice(0, 256).map(n => {
@@ -23,22 +13,19 @@ const clean = notes => {
 };
 
 export async function makeBox(onTrouble) {
-  const src = await (await fetch('/build/worker.js')).text();
   const frame = document.createElement('iframe');
-  frame.setAttribute('sandbox', 'allow-scripts'); frame.hidden = true; frame.srcdoc = inside;
+  frame.setAttribute('sandbox', 'allow-scripts'); frame.hidden = true; frame.src = '/box';
   const loaded = new Promise(r => { frame.onload = r; });
   document.body.append(frame); await loaded;
   const waiting = new Map(), boxes = new Map(); let count = 0;
   const post = m => frame.contentWindow.postMessage(m, '*');
   const shut = key => { const b = boxes.get(key); if (b) { post({ box: b.name, close: 1 }); boxes.delete(key); } };
-  const ready = new Promise(r => addEventListener('message', e => {
+  addEventListener('message', e => {
     if (e.source !== frame.contentWindow) return;
-    if (e.data.ready) return r();
     const w = waiting.get(e.data.ask); if (!w || w.box !== e.data.box) return;
     waiting.delete(e.data.ask); clearTimeout(w.timer);
     try { if (e.data.error) throw new Error(e.data.error); w.yes(clean(e.data.notes)); } catch (err) { w.no(err); }
-  }));
-  post({ src }); await ready;
+  });
   /** One bar of notes from one layer's code. */
   return function askBar(layer, key, { code, book }, bar) {
     const full = `${layer} ${key}`;

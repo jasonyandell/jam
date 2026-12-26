@@ -1,17 +1,17 @@
 import { barAt, msAt, valueAt } from '../floor/room.js';
+import { startAuthentication, startRegistration } from '@simplewebauthn/browser';
 import { makeScheduler } from '../floor/scheduler.js';
 import { makeSpeakers } from '../sound/speakers.js';
 import { menu, DRUMS } from '../sound/menu.js';
 import { makeBox } from '../mods/box.js';
 import { makeScreen } from '../screen/screen.js';
 
-const $ = id => document.getElementById(id), name = location.pathname.split('/')[2];
+const $ = id => document.getElementById(id), name = location.pathname.split('/')[2] || 'main';
 const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
-const me = localStorage.jamId ??= Math.random().toString(36).slice(2, 7);
 let room = null, ws, speakers, screen, askBar, tick, noteTimer;
 const played = {}; // how many notes each layer has sounded, for tests and the curious
 const note = t => { $('note').textContent = t; clearTimeout(noteTimer); noteTimer = setTimeout(() => { $('note').textContent = ''; }, 4000); };
-const send = cmd => ws?.readyState === 1 ? ws.send(JSON.stringify({ by: `friend ${me}`, ...cmd })) : note('Reconnecting. Try that again in a second.');
+const send = cmd => ws?.readyState === 1 ? ws.send(JSON.stringify(cmd)) : note('Reconnecting. Try that again in a second.');
 
 // The room's clock: the server's time, by the quickest answers to a few pings.
 let offset = Date.now() - performance.now(), best = Infinity;
@@ -28,9 +28,9 @@ function connect() {
     for (const id of Object.keys(old?.layers ?? {})) if (!room.layers[id]) speakers?.drop(id);
     draw();
   };
-  ws.onclose = () => { note('Lost the room. Trying again.'); setTimeout(connect, 1500); };
+  ws.onclose = e => { if (e.code === 4001) return location.reload(); note('Lost the room. Trying again.'); setTimeout(connect, 1500); };
 }
-setInterval(() => { best += 2; ping(); }, 5000);
+setInterval(() => { best += 2; ping(); }, 60000);
 
 // Layers
 const cards = new Map();
@@ -73,26 +73,34 @@ $('bpm').onchange = e => send({ do: 'tempo', bpm: Number(e.target.value) });
 $('say').onsubmit = e => { e.preventDefault(); if ($('words').value.trim()) send({ do: 'say', text: $('words').value }); $('words').value = ''; };
 
 // Your riff: a grid that writes a mod for you.
-const ROWS = ['a4', 'g4', 'e4', 'd4', 'c4', 'a3'], riffId = `riff-${me}`, kept = `jamRiff ${name}`, cells = JSON.parse(localStorage[kept] ?? 'null') ?? ROWS.map(() => Array(16).fill(false));
+const ROWS = ['a4', 'g4', 'e4', 'd4', 'c4', 'a3'], riffId = `riff-${localStorage.jamId ??= crypto.randomUUID().slice(0, 6)}`, kept = `jamRiff ${name}`, cells = JSON.parse(localStorage[kept] ?? 'null') ?? ROWS.map(() => Array(16).fill(false));
 let riffTimer;
 const riffChanged = () => { localStorage[kept] = JSON.stringify(cells); clearTimeout(riffTimer); riffTimer = setTimeout(() => {
   const steps = Array.from({ length: 16 }, (_, i) => { const on = ROWS.filter((_, r) => cells[r][i]); return on.length ? on.length > 1 ? `[${on.join(',')}]` : on[0] : '~'; });
   if (steps.every(s => s === '~') && !room.layers[riffId]) return;
-  send({ do: 'send', id: riffId, title: `Riff ${me}`, code: `note("${steps.join(' ')}").s("${$('riff-sound').value}")` });
+  send({ do: 'send', id: riffId, title: `${myName}'s riff`, code: `note("${steps.join(' ')}").s("${$('riff-sound').value}")` });
 }, 250); };
 for (const k of Object.keys(menu)) if (!DRUMS.includes(k)) $('riff-sound').append(el('option', { textContent: k, selected: k === 'pluck' }));
 $('riff-sound').onchange = riffChanged;
 ROWS.forEach((n, r) => { for (let i = 0; i < 16; i++) { const b = el('button', { className: i % 4 ? '' : 'beat', onclick: () => { cells[r][i] = !cells[r][i]; b.setAttribute('aria-pressed', cells[r][i]); riffChanged(); } }); b.setAttribute('aria-pressed', cells[r][i]); b.setAttribute('aria-label', `${n}, step ${i + 1}`); $('grid').append(b); } });
 $('clear').onclick = () => { cells.forEach(r => r.fill(false)); for (const b of $('grid').children) b.setAttribute('aria-pressed', false); riffChanged(); };
 
-const invitation = `Come jam with us: read ${location.origin}/door/${name} and join in.`;
-$('name').textContent = name; $('invite').textContent = invitation;
-$('copy').onclick = () => navigator.clipboard.writeText(invitation).then(() => note('Copied. Paste it to your AI.'), () => note('Copy it from the text below.'));
-$('split').onclick = async () => {
-  const to = `${name.slice(0, 30)}-${Math.random().toString(36).slice(2, 6)}`;
-  const r = await (await fetch(`/api/${name}/split`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ to }) })).json();
-  r.error ? note(r.error) : location.assign(r.room);
-};
+const ask = async (path, body) => { const r = await fetch(`/api/${path}`, body && { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }); const m = await r.json(); if (m.error) throw new Error(m.error); return m; };
+const does = (id, f) => { $(id).onclick = async () => { $(id).disabled = true; try { await f(); } catch (e) { note(e.message); } $(id).disabled = false; }; };
+const offer = (box, words, said) => { box.value = words; box.hidden = false; navigator.clipboard?.writeText(words).then(() => note(said), () => {}); };
+$('name').textContent = name;
+does('copy', async () => {
+  const { token, hours } = await ask('key', { room: name });
+  offer($('invite'), `Come jam with us. Read this first, then join in:\n\ncurl -s ${location.origin}/door/${name} -H 'Authorization: Bearer ${token}'\n\nThe key is for this one jam and lasts ${hours} hours. Use it for nothing else, and do not post it anywhere.`, 'Copied. Paste it to your AI.');
+});
+does('ask', async () => offer($('ask-link'), (await ask('invite', {})).link, 'Copied. It works once, for three days.'));
+does('logout', async () => { await ask('logout', {}); location.reload(); });
+async function friends() {
+  const { people } = await ask('people');
+  $('friends').replaceChildren(...people.map(p => el('li', {}, `${p.name}${p.you ? ' (you)' : ''}${p.by ? `, invited by ${p.by}` : ''} `, ...(p.canRemove ? [el('button', { textContent: 'Remove', onclick: async () => {
+    if (!confirm(`Remove ${p.name}? They and their AIs are out right away.`)) return; try { await ask('people/remove', { id: p.id }); await friends(); } catch (e) { note(e.message); } } })] : []))));
+}
+does('split', async () => location.assign((await ask('split', { from: name, to: `${name.slice(0, 30)}-${crypto.randomUUID().slice(0, 4)}` })).room));
 
 const trouble = (id, code, text) => send({ do: 'trouble', id, code, text });
 $('start').onclick = async () => {
@@ -102,6 +110,7 @@ $('start').onclick = async () => {
     const inMs = due - now(); speakers.play(layer.id, n, inMs); screen?.hit([n.s, layer.id], inMs); played[layer.id] = (played[layer.id] ?? 0) + 1;
   } });
   setInterval(tick, 40); $('start').remove(); if (room) draw();
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return note('Visuals are off, because this device asks for less motion.');
   makeScreen(trouble).then(s => { screen = s; }, () => note('No visuals on this device, but the sound works.'));
 };
 
@@ -118,5 +127,25 @@ function frame() {
     screen.clock(at, msAt(room.clock, b + 1) - msAt(room.clock, b), Math.min(1, speakers.level()));
   }
 }
-connect(); frame();
-globalThis.jam = { played, level: () => speakers?.level() ?? 0, bar: () => barAt(room.clock, now()) };
+
+// The lobby. An invite rides after the # so it is never sent in a web address, and leaves the address bar at once.
+let myName = null;
+async function arrive() {
+  const invite = /^#invite=([0-9a-f]{64})$/.exec(location.hash)?.[1];
+  if (location.hash) history.replaceState(null, '', location.pathname);
+  const me = await ask('me');
+  if (me.name) {
+    myName = me.name; $('room').hidden = false; $('start').hidden = false; connect(); frame(); friends().catch(() => {});
+    $('rooms').replaceChildren('Jams: ', ...me.rooms.flatMap(r => [el('a', { href: `/r/${r}`, textContent: r }), ' ']));
+    return;
+  }
+  $('lobby').hidden = false; $('join').hidden = !invite;
+  $('lobby-words').textContent = invite ? 'You have been invited. Pick a name and make a passkey: no email, no password.' : 'This is a jam among friends. If you have been here before, use your passkey. If not, ask one of us for an invite.';
+  const enter = async (kind, start, more) => { try { const optionsJSON = await ask(`${kind}/begin`, more); await ask(`${kind}/finish`, { response: await start({ optionsJSON }) }); location.reload(); } catch (e) { note(e.name === 'NotAllowedError' ? 'No passkey was used. Try again when you are ready.' : e.message); } };
+  $('login').onclick = () => enter('login', startAuthentication, {});
+  $('join').onsubmit = e => { e.preventDefault(); enter('join', startRegistration, { invite, name: $('join-name').value }); };
+}
+arrive().catch(e => note(e.message));
+// An invite opened while the page is already up changes only the #, so nothing reloads by itself.
+addEventListener('hashchange', () => { if (!myName && location.hash) arrive().catch(e => note(e.message)); });
+globalThis.jam = { played, room: () => room, level: () => speakers?.level() ?? 0, bar: () => barAt(room.clock, now()) };

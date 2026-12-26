@@ -1,29 +1,24 @@
-// Runs one sound mod, alone, in a Worker with no page and no network. Code goes in, one bar of notes comes out.
+// Works out one sound mod, in a Worker that may not execute strings as code. A mod goes in, one bar of notes comes out.
 import * as core from '@strudel/core';
 import * as mini from '@strudel/mini';
-import * as tonal from '@strudel/tonal';
+import '@strudel/tonal';
+import { read, work, VOCABULARY } from './script.js';
 mini.miniAllStrings();
-Object.assign(self, core, mini, tonal);
-Math.random = () => { throw new Error('Math.random would sound different on every screen: use rand'); };
 
-const run = code => {
-  let f;
-  try { f = new Function(`return (${code.trim().replace(/;$/, '')}\n)`); } catch { f = new Function(code); }
-  return f();
-};
 let pattern;
 function load(code, book) {
-  const playing = [];
-  // A song is a mod that plays other mods: arrange([4, mod('drums')], [8, stack(mod('drums'), mod('bass'))])
-  self.mod = id => {
-    if (!Object.hasOwn(book, id)) throw new Error(`there is no layer called ${id}`);
+  const playing = [], words = Object.create(null);
+  for (const w of [...VOCABULARY.sound.calls, ...VOCABULARY.sound.names]) words[w] = core[w];
+  const pat = code => { const p = work(read('sound', code), words, v => v instanceof core.Pattern); if (!(p instanceof core.Pattern)) throw new Error('a sound mod must be a pattern, like s("bd sd")'); return p; };
+  // A song is a mod that plays other mods: arrange([4, mod("drums")], [8, stack(mod("drums"), mod("bass"))])
+  words.mod = id => {
+    if (typeof id !== 'string' || !Object.hasOwn(book, id)) throw new Error(`there is no layer called ${id}`);
     if (playing.includes(id)) throw new Error(`${id} ends up playing itself`);
     playing.push(id);
-    try { return check(run(book[id])); } finally { playing.pop(); }
+    try { return pat(book[id]); } finally { playing.pop(); }
   };
-  pattern = check(run(code));
+  pattern = pat(code);
 }
-const check = p => { if (!p?.queryArc) throw new Error('a sound mod must give back a pattern, like s("bd sd")'); return p; };
 const midi = v => typeof v === 'number' ? v : typeof v === 'string' ? core.noteToMidi(v) : 48;
 
 self.onmessage = ({ data }) => {

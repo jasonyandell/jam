@@ -1,0 +1,36 @@
+name = "jam"
+main = "worker/index.js"
+compatibility_date = "2026-05-14"
+compatibility_flags = ["global_fetch_strictly_public"]
+workers_dev = true
+preview_urls = false
+
+[vars]
+# The SHA-256 of a random 256-bit link that makes one owner, once. The link itself is not here. Locked out? Put a new
+# hash here through a pull request.
+OWNER_LINK_HASH = "efe3cd1470c5ad2f3a5a5ff91088ffea69333763b55702693321f70087530ca8"
+
+[assets]
+directory = "./dist"
+not_found_handling = "single-page-application"
+run_worker_first = ["/api/*", "/door/*", "/live/*"]
+
+[[durable_objects.bindings]]
+name = "RING"
+class_name = "Ring"
+
+[[durable_objects.bindings]]
+name = "ROOM"
+class_name = "Room"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Ring", "Room"]
+
+[[ratelimits]]
+name = "KNOCKS"
+namespace_id = "4242"
+simple = { limit = 60, period = 60 }
+
+[observability]
+enabled = true

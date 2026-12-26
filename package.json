@@ -6,16 +6,27 @@
   "description": "A room where friends and their AIs make something together, live",
   "license": "AGPL-3.0-or-later",
   "scripts": {
-    "start": "node server.mjs",
+    "build": "node build.mjs",
+    "start": "npm run build && wrangler dev --port 4242",
     "test": "node --test test/*.test.js",
-    "test:browser": "node test/browser.mjs"
+    "test:browser": "npm run build && node test/browser.mjs",
+    "bundle": "npm run build && wrangler deploy --dry-run --outdir bundle"
   },
   "dependencies": {
-    "@strudel/core": "^1.3.0",
-    "@strudel/mini": "^1.3.0",
-    "@strudel/tonal": "^1.3.0",
-    "esbuild": "^0.28.2",
-    "hydra-synth": "^1.4.0",
-    "ws": "^8.23.4"
+    "@simplewebauthn/browser": "14.2.0",
+    "@simplewebauthn/server": "14.2.1",
+    "@strudel/core": "1.3.0",
+    "@strudel/mini": "1.3.0",
+    "@strudel/tonal": "1.3.0",
+    "acorn": "8.19.2",
+    "hydra-synth": "1.4.0"
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2",
+    "playwright": "1.61.1",
+    "wrangler": "4.176.0"
   }
 }

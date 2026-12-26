@@ -1,7 +1,8 @@
 // The room. One pure function decides everything that happens in a jam. It reads no clock: `now` comes in with the
 // command. Anything you would hear lands on a bar line, at least LEAD ms away so every browser has time to get ready.
+import { read } from '../mods/script.js';
 export const LEAD = 600;
-export const LIMITS = { layers: 24, code: 8000, text: 300, says: 30 };
+export const LIMITS = { layers: 24, code: 4000, text: 300, says: 30 };
 export const KNOBS = { gain: 0.8, tone: 1, space: 0.15 };
 
 export const newRoom = now => ({ clock: [{ bar: 0, ms: now, bpm: 112 }], layers: {}, says: [] });
@@ -23,10 +24,15 @@ const change = (lane, from, value, bar) => {
 const fail = error => ({ error });
 const text = (v, max) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
 
-export function reduce(room, cmd, now) {
-  const by = text(cmd.by, 40) || 'someone', from = nextBar(room.clock, now), bar = Math.floor(barAt(room.clock, now));
+/** `who` comes from the lock on the door, never from the command: { id, name, ai }. */
+export function reduce(room, cmd, now, who) {
+  const by = who.name, mine = l => l.owner === who.id && l.ai === !!who.ai;
+  const from = nextBar(room.clock, now), bar = Math.floor(barAt(room.clock, now));
   const id = text(cmd.id, 40), layer = Object.hasOwn(room.layers, id) ? room.layers[id] : null;
   const put = next => ({ ...room, layers: { ...room.layers, [id]: next } });
+  // An AI plays its own layers. It may bring anything in or out and turn knobs, but not rewrite or remove what others made.
+  if (who.ai && (cmd.do === 'tempo' || cmd.do === 'trouble')) return fail('that one is for people');
+  if (who.ai && layer && (cmd.do === 'send' || cmd.do === 'drop') && !mine(layer)) return fail(`${id} is someone else's: send yours under a new id`);
   switch (cmd.do) {
     // New code: a mod. Everything else below is a control.
     case 'send': {
@@ -38,9 +44,10 @@ export function reduce(room, cmd, now) {
       if (kind !== 'sound' && kind !== 'look') return fail('kind: sound or look');
       if (layer && layer.kind !== kind) return fail(`${id} is already a ${layer.kind}`);
       if (!layer && Object.keys(room.layers).length >= LIMITS.layers) return fail('the room is full: drop a layer first');
+      try { read(kind, cmd.code); } catch (e) { return fail(e.message); }
       const old = layer ?? { id, kind, code: [], on: [], knobs: KNOBS };
       const on = cmd.on ?? valueAt(old.on, Infinity) ?? true;
-      return { room: put({ ...old, title: text(cmd.title, 60) || old.title || id, by, trouble: null,
+      return { room: put({ ...old, title: text(cmd.title, 60) || old.title || id, by, owner: who.id, ai: !!who.ai, trouble: null,
         code: change(old.code, from, cmd.code, bar), on: change(old.on, from, !!on, bar) }), from };
     }
     case 'on': case 'off':

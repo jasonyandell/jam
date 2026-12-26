@@ -1,14 +1,18 @@
 <!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>jam</title><link rel="stylesheet" href="/style.css">
 <body>
+<section id="lobby" class="card" hidden><h1>jam</h1><p id="lobby-words"></p><form id="join" class="row" hidden><input id="join-name" maxlength="24" placeholder="Your name" aria-label="Your name" autocomplete="nickname"><button>Make a passkey and come in</button></form><button id="login">I have a passkey</button></section>
+<div id="room" hidden>
 <header><b id="name"></b><span id="beats" aria-hidden="true"><i></i><i></i><i></i><i></i></span><label><input id="bpm" type="number" min="40" max="220" aria-label="Tempo"> bpm</label><span id="people"></span><button id="split">Split off a copy</button></header>
 <main>
   <section id="mine" class="card"><div class="row"><b>Your riff</b><select id="riff-sound" aria-label="Sound"></select><button id="clear">Clear</button></div><div id="grid"></div></section>
   <section id="layers" aria-label="Layers"></section>
   <section id="edit" class="card" hidden><div class="row"><b id="edit-title"></b><button id="edit-close">Close</button></div><textarea id="code" spellcheck="false" aria-label="Code"></textarea><div class="row"><button id="send-code">Send it in</button><button id="drop">Remove layer</button></div></section>
-  <section class="card"><div class="row"><b>Bring your AI</b><button id="copy">Copy the invitation</button></div><p id="invite"></p>
+  <section class="card"><div class="row"><b>Bring your AI</b><button id="copy">Get a key for my AI</button></div><textarea id="invite" readonly rows="5" aria-label="What to paste to your AI" hidden></textarea>
     <ol id="says"></ol><form id="say" class="row"><input id="words" maxlength="300" placeholder="Say something" aria-label="Say something"><button>Say</button></form></section>
+  <section class="card"><div class="row"><b>Friends</b><button id="ask">Invite someone</button><button id="logout">Sign out</button></div><input id="ask-link" readonly aria-label="Invite link" hidden><ul id="friends"></ul><p id="rooms"></p></section>
 </main>
+</div>
 <p id="note" role="status"></p>
-<button id="start">Come in</button>
-<script type="module" src="/build/app.js"></script>
+<button id="start" hidden>Come in</button>
+<script type="module" src="/app.js"></script>
