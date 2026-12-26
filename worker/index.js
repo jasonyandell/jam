@@ -35,7 +35,8 @@ async function answer(req, env) {
   // A person. Another website cannot act as them: every change and every live line must come from our own page.
   if ((post || top === 'live') && req.headers.get('origin') !== url.origin) return json({ error: 'not from here' }, 403);
   if (top === 'api' && post && (a === 'join' || a === 'login') && (b === 'begin' || b === 'finish')) {
-    if (!(await env.KNOCKS.limit({ key: ip(req) })).success) return json({ error: 'Too many tries. Wait a minute.' }, 429);
+    // Cloudflare's own limit is loose: in a live test it let 120 through in half a minute. The ring keeps the real count.
+    if (!(await env.KNOCKS.limit({ key: ip(req) })).success || await ring.tooMany(ip(req))) return json({ error: 'Too many tries. Wait a minute.' }, 429);
     return withBody(req, async m => {
       if (b === 'begin') { const r = await ring.begin(a, { invite: m.invite, name: m.name }, url.hostname); return r.error ? r : json(r.options, 200, [cookie(CEREMONY, r.token, 300)]); }
       const token = cookieOf(req, CEREMONY); if (!token) return { error: 'Please try again.' };

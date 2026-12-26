@@ -101,5 +101,7 @@ try {
   const { token: catKey } = await post(cat, '/api/key', { room: 'main' });
   assert.ok((await post(ann, '/api/people/remove', { id: catId })).ok);
   await cat.waitForSelector('#lobby:not([hidden])', { timeout: 8000 }); ok('a removed person is out at once, and so is their AI', (await ai(catKey, 'main')).status === 401);
+  const knocks = await Promise.all(Array.from({ length: 50 }, () => fetch(`${origin}/api/login/begin`, { method: 'POST', headers: { 'content-type': 'application/json', origin }, body: '{}' }).then(r => r.status)));
+  ok('hammering on the door stops working', knocks.filter(s => s === 429).length >= 20 && knocks.every(s => s === 200 || s === 429));
   console.log('all good');
 } catch (e) { console.error(e); console.error(log.slice(-3000)); process.exitCode = 1; } finally { await browser.close(); server.kill(); outside.close(); rmSync(store, { recursive: true, force: true }); }
