@@ -2,7 +2,7 @@
 // command. Anything you would hear lands on a bar line, at least LEAD ms away so every browser has time to get ready.
 import { read } from '../mods/script.js';
 export const LEAD = 600;
-export const LIMITS = { layers: 24, code: 4000, text: 300, says: 30 };
+export const LIMITS = { layers: 24, wild: 6, wildCode: 300000, code: 4000, text: 300, says: 30 };
 export const KNOBS = { gain: 0.8, tone: 1, space: 0.15 };
 
 export const newRoom = now => ({ clock: [{ bar: 0, ms: now, bpm: 112 }], layers: {}, says: [] });
@@ -38,20 +38,26 @@ export function reduce(room, cmd, now, who) {
     case 'send': {
       if (!/^[a-z][a-z0-9-]{0,39}$/.test(id)) return fail('id: lower-case letters, digits and dashes, starting with a letter');
       if (id === 'constructor') return fail('pick another id');
-      if (typeof cmd.code !== 'string' || !cmd.code.trim()) return fail('code: the mod, as text');
-      if (cmd.code.length > LIMITS.code) return fail(`code: at most ${LIMITS.code} characters`);
       const kind = cmd.kind ?? layer?.kind ?? 'sound';
-      if (kind !== 'sound' && kind !== 'look') return fail('kind: sound or look');
+      // Wild mods are any code at all, so the room holds only the hash of one, and only the door can put it there (who.wild).
+      if (kind === 'wild') {
+        if (!who.wild || who.ai || !/^[0-9a-f]{64}$/.test(cmd.code)) return fail('wild mods come in through the sesh');
+        if (layer && layer.owner !== who.id) return fail(`${id} is someone else's: use a new name`);
+        if (!layer && Object.values(room.layers).filter(l => l.kind === 'wild').length >= LIMITS.wild) return fail(`${LIMITS.wild} wild mods is plenty: remove one first`);
+      } else if (typeof cmd.code !== 'string' || !cmd.code.trim()) return fail('code: the mod, as text');
+      if (cmd.code.length > LIMITS.code) return fail(`code: at most ${LIMITS.code} characters`);
+      if (!['sound', 'look', 'wild'].includes(kind)) return fail('kind: sound or look');
       if (layer && layer.kind !== kind) return fail(`${id} is already a ${layer.kind}`);
       if (!layer && Object.keys(room.layers).length >= LIMITS.layers) return fail('the room is full: drop a layer first');
-      try { read(kind, cmd.code); } catch (e) { return fail(e.message); }
+      if (kind !== 'wild') try { read(kind, cmd.code); } catch (e) { return fail(e.message); }
       const old = layer ?? { id, kind, code: [], on: [], knobs: KNOBS };
       const on = cmd.on ?? valueAt(old.on, Infinity) ?? true;
-      return { room: put({ ...old, title: text(cmd.title, 60) || old.title || id, by, owner: who.id, ai: !!who.ai, trouble: null,
+      return { room: put({ ...old, title: text(cmd.title, 60) || old.title || id, by, owner: who.id, ai: !!who.ai, trouble: null, ...(kind === 'wild' ? { source: cmd.source ?? null } : {}),
         code: change(old.code, from, cmd.code, bar), on: change(old.on, from, !!on, bar) }), from };
     }
     case 'on': case 'off':
       if (!layer) return fail('no such layer');
+      if (layer.kind === 'wild' && who.ai && cmd.do === 'on') return fail('a person has to start wild code');
       return { room: put({ ...layer, on: change(layer.on, from, cmd.do === 'on', bar) }), from };
     case 'drop': {
       if (!layer) return fail('no such layer');
@@ -62,6 +68,9 @@ export function reduce(room, cmd, now, who) {
       if (!layer) return fail('no such layer');
       if (!Object.hasOwn(KNOBS, cmd.knob) || !Number.isFinite(cmd.to)) return fail(`knob: ${Object.keys(KNOBS).join(', ')}; to: 0 to 1`);
       return { room: put({ ...layer, knobs: { ...layer.knobs, [cmd.knob]: Math.min(1, Math.max(0, cmd.to)) } }) };
+    // The big button: every wild mod is off for everyone, now, not on the bar.
+    case 'stop':
+      return { room: { ...room, layers: Object.fromEntries(Object.entries(room.layers).map(([k, l]) => [k, l.kind === 'wild' ? { ...l, on: [{ from: 0, value: false }] } : l])) } };
     case 'tempo': {
       if (!Number.isFinite(cmd.bpm) || cmd.bpm < 40 || cmd.bpm > 220) return fail('bpm: 40 to 220');
       const kept = room.clock.filter(c => c.bar < from).slice(-2);

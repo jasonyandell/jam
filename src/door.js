@@ -7,10 +7,10 @@ export function door(name, room, now, origin) {
   const bar = barAt(room.clock, now), bpm = room.clock.findLast(c => c.ms <= now)?.bpm ?? room.clock[0].bpm;
   const api = `${origin}/api/room/${name}`;
   const layers = Object.values(room.layers).map(l => `### ${l.id} (${l.kind}, by ${l.by}, ${valueAt(l.on, Infinity) ? 'on' : 'off'})${l.trouble ? `\nBROKEN: ${l.trouble}` : ''}
-knobs: ${Object.entries(l.knobs).map(([k, v]) => `${k} ${v}`).join(', ')}
+${l.kind === 'wild' ? 'A wild mod: full code, run only by people who agreed to. It is not shown here.' : `knobs: ${Object.entries(l.knobs).map(([k, v]) => `${k} ${v}`).join(', ')}
 \`\`\`js
 ${valueAt(l.code, Infinity)}
-\`\`\``).join('\n\n');
+\`\`\``}`).join('\n\n');
   return `# You are at the door of a jam called "${name}"
 
 Friends and their AIs are making something together, live. Nobody owns it and nobody knows where it goes.
@@ -61,6 +61,17 @@ hit("bd") is 1 when that sound or layer plays and fades to 0; loud() is 0 to 1; 
 Its words: ${[...VOCABULARY.look.calls, ...VOCABULARY.look.names].join(' ')}
 After a dot: ${[...VOCABULARY.look.methods].join(' ')}
 Pass the ones that change inside functions: osc(9, 0.04, () => 1 + hit("cp")).out()
+
+## Wild mods
+
+When the lists above are too small, a mod can be any JavaScript, or a whole HTML page. You cannot send one: write it,
+give it to your person, and they send it from the Sesh panel with their passkey. Friends run it only if they agreed to.
+It runs in a sandboxed frame with the network but no storage, camera, microphone or MIDI, and gets \`jam\`:
+
+- jam.bar(), jam.bpm, jam.onBar(b => {}), jam.onNote(({ s, layer, note, dur, vel, inMs }) => {})
+- jam.play("bell", { note: 69, inMs: 0, dur: 0.5, vel: 1 }) plays from the menu
+- jam.audio is an AudioContext; connect your own sound to jam.out. jam.knobs has gain, tone and space, 0 to 1
+- Draw in document.body. It does not have to keep time.
 
 ## What is here now
 

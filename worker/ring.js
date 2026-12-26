@@ -5,7 +5,7 @@ import { generateAuthenticationOptions, generateRegistrationOptions, verifyAuthe
 import { Bucket, SECRET, NAME, hash, randomHex } from './lib.js';
 
 const MIN = 60000, HOUR = 60 * MIN, DAY = 24 * HOUR;
-const LIFE = { ceremony: 5 * MIN, invite: 3 * DAY, session: 30 * DAY, key: 12 * HOUR };
+const LIFE = { ceremony: 5 * MIN, invite: 3 * DAY, session: 30 * DAY, key: 12 * HOUR, sesh: 12 * HOUR, send: 30 * MIN };
 const MOST = { members: 50, invites: 5, keys: 3, rooms: 20, ceremonies: 1000, sessions: 8 };
 const encode = bytes => btoa(String.fromCharCode(...bytes)).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '');
 const decode = s => Uint8Array.from(atob(s.replaceAll('-', '+').replaceAll('_', '/')), c => c.charCodeAt(0));
@@ -21,13 +21,14 @@ export class Ring extends DurableObject {
       CREATE TABLE IF NOT EXISTS passkeys(id TEXT PRIMARY KEY, member TEXT NOT NULL, public_key TEXT NOT NULL, counter INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS secrets(hash TEXT PRIMARY KEY, kind TEXT NOT NULL, member TEXT NOT NULL, room TEXT, expires INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS ceremonies(hash TEXT PRIMARY KEY, kind TEXT NOT NULL, challenge TEXT NOT NULL, member TEXT, name TEXT, invite TEXT, expires INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS seshes(hash TEXT PRIMARY KEY, at INTEGER NOT NULL, trusts TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS owner_links(hash TEXT PRIMARY KEY);
       CREATE TABLE IF NOT EXISTS rooms(name TEXT PRIMARY KEY, made_by TEXT, made INTEGER NOT NULL);
       INSERT OR IGNORE INTO rooms VALUES('main', NULL, 0);`);
   }
   one(q, ...v) { return this.sql.exec(q, ...v).toArray()[0] ?? null; }
   count(q, ...v) { return this.one(`SELECT COUNT(*) n FROM ${q}`, ...v).n; }
-  tidy() { for (const t of ['secrets', 'ceremonies']) this.sql.exec(`DELETE FROM ${t} WHERE expires<?`, Date.now()); }
+  tidy() { for (const t of ['secrets', 'ceremonies']) this.sql.exec(`DELETE FROM ${t} WHERE expires<?`, Date.now()); this.sql.exec('DELETE FROM seshes WHERE hash NOT IN (SELECT hash FROM secrets) OR at<?', Date.now() - LIFE.sesh); }
   async mint(kind, member, room = null) {
     const token = randomHex(32);
     this.sql.exec('INSERT INTO secrets VALUES(?,?,?,?,?)', await hash(token), kind, member, room, Date.now() + LIFE[kind]);
@@ -69,7 +70,8 @@ export class Ring extends DurableObject {
     return { options, token };
   }
 
-  async finish(kind, token, response, rpID, origin) {
+  /** `sesh` is only for a tap: { session, trusts }, the sign-in it opens and whose wild code it agrees to run. */
+  async finish(kind, token, response, rpID, origin, sesh) {
     const c = this.one('DELETE FROM ceremonies WHERE hash=? AND kind=? AND expires>? RETURNING *', await hash(token), kind, Date.now());
     if (!c) return { error: 'That took too long. Please try again.' };
     const expected = { response, expectedChallenge: c.challenge, expectedOrigin: origin, expectedRPID: rpID, requireUserVerification: true };
@@ -95,6 +97,13 @@ export class Ring extends DurableObject {
         const r = await verifyAuthenticationResponse({ ...expected, credential: { id: key.id, publicKey: decode(key.public_key), counter: key.counter } });
         if (!r.verified || !this.one('UPDATE passkeys SET counter=? WHERE id=? RETURNING id', r.authenticationInfo.newCounter, key.id)) throw new Error('not verified');
         member = key.member;
+        if (kind === 'tap') {
+          const h = await hash(sesh.session), s = this.one("SELECT member FROM secrets WHERE hash=? AND kind='session' AND expires>?", h, Date.now());
+          if (s?.member !== member) return { error: 'That passkey belongs to someone else.' };
+          const trusts = [...new Set(Array.isArray(sesh.trusts) ? sesh.trusts : [])].filter(id => typeof id === 'string' && id !== member && this.one('SELECT 1 x FROM members WHERE id=?', id));
+          this.sql.exec('INSERT OR REPLACE INTO seshes VALUES(?,?,?)', h, Date.now(), JSON.stringify(trusts));
+          return { ok: true };
+        }
       }
     } catch { return { error: 'That passkey did not work here.' }; }
     const session = await this.mint('session', member);
@@ -108,7 +117,13 @@ export class Ring extends DurableObject {
     const s = this.one('SELECT m.id, m.name, m.owner, s.room FROM secrets s JOIN members m ON m.id=s.member WHERE s.hash=? AND s.kind=? AND s.expires>?', await hash(token), kind, Date.now());
     return s && { id: s.id, name: s.name, owner: !!s.owner, ai: kind === 'key', room: s.room };
   }
-  async leave(token) { this.sql.exec("DELETE FROM secrets WHERE hash=? AND kind='session'", await hash(token)); return { ok: true }; }
+  /** The sesh on this sign-in, if one is open: until when, whose code it runs, and until when it may send code. */
+  async sesh(session) {
+    const s = this.one('SELECT at, trusts FROM seshes WHERE hash=? AND at>?', await hash(session), Date.now() - LIFE.sesh);
+    return s && { until: s.at + LIFE.sesh, sendUntil: s.at + LIFE.send, trusts: JSON.parse(s.trusts) };
+  }
+  async endSesh(session) { this.sql.exec('DELETE FROM seshes WHERE hash=?', await hash(session)); return { ok: true }; }
+  async leave(token) { await this.endSesh(token); this.sql.exec("DELETE FROM secrets WHERE hash=? AND kind='session'", await hash(token)); return { ok: true }; }
   async makeInvite(member) {
     this.tidy();
     if (this.count("secrets WHERE kind='invite' AND member=?", member) >= MOST.invites) return { error: `You have ${MOST.invites} invites waiting. They run out after three days.` };

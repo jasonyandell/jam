@@ -7,9 +7,9 @@
   "license": "AGPL-3.0-or-later",
   "scripts": {
     "build": "node build.mjs",
-    "start": "npm run build && wrangler dev --port 4242",
+    "start": "JAM=http://localhost:4242 WILD=http://localhost:4243 npm run build && (wrangler dev -c wild.toml --port 4243 --inspector-port 0 & wrangler dev --port 4242)",
     "test": "node --test test/*.test.js",
-    "test:browser": "npm run build && node test/browser.mjs",
+    "test:browser": "JAM=http://localhost:4343 WILD=http://localhost:4344 npm run build && node test/browser.mjs",
     "bundle": "npm run build && wrangler deploy --dry-run --outdir bundle"
   },
   "dependencies": {

@@ -1,0 +1,8 @@
+# The other address, where wild mods run. One static page, no code of its own on the server, and no access to anything.
+name = "jam-wild"
+compatibility_date = "2026-05-14"
+workers_dev = true
+preview_urls = false
+
+[assets]
+directory = "./dist-wild"
